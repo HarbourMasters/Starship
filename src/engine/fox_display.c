@@ -1854,7 +1854,7 @@ static void Display_AquasHeadlights(void) {
     enum { SIDES = 8, RINGS = 3, LENS = SIDES * RINGS };
     static Vtx vertices[2][2][LENS + 1];
     static const f32 depth[RINGS] = { 0.0f, 0.38f, 1.0f };
-    static const u8 opacity[RINGS] = { 70, 45, 0 };
+    static const u8 opacity[RINGS] = { 49, 25, 0 };
 
     for (s32 i = 0; i < 2; i++) {
         Vec3f start, end;

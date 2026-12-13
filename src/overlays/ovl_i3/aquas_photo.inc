@@ -95,9 +95,13 @@ static void AquasPhoto_Aim(Player* player) {
     } else {
         *dir = target;
     }
-    Matrix_RotateZ(gCalcMatrix, player->bankAngle * M_DTOR, MTXF_APPLY);
+    // Use the same hull attitude and mount offsets as Aquas_BlueMarine_Draw.
+    Matrix_RotateY(gCalcMatrix, (player->yRot_114 + player->rot.y + player->damageShake) * M_DTOR, MTXF_NEW);
+    Matrix_RotateX(gCalcMatrix, (player->xRot_120 + player->rot.x + player->aerobaticPitch + player->damageShake) *
+                   M_DTOR, MTXF_APPLY);
+    Matrix_RotateZ(gCalcMatrix, (player->bankAngle + player->rockAngle + player->damageShake) * M_DTOR, MTXF_APPLY);
     for (s32 i = 0; i < 2; i++) {
-        Vec3f mount = { i == 0 ? -24.0f : 24.0f, -3.0f, -48.0f };
+        Vec3f mount = { (i == 0 ? -19.0f : 19.0f) - player->xShake, -3.6f + player->yBob, 41.2f };
         Vec3f* origin = &sSurveyCamera.lamps[i];
         Matrix_MultVec3fNoTranslate(gCalcMatrix, &mount, origin);
         origin->x += player->pos.x;
@@ -188,7 +192,7 @@ static void AquasPhoto_Update(Player* player) {
         sSurveyCamera.steadyFrames++;
     }
     bool locked = !sSurveyCamera.usedLock && sSurveyCamera.steadyFrames == PHOTO_FOCUS_FRAMES;
-    if (!sSurveyCamera.cycle && (locked || (gInputPress->button & (A_BUTTON | B_BUTTON)))) {
+    if (!sSurveyCamera.cycle && (locked || (gInputPress->button & B_BUTTON))) {
         sSurveyCamera.cycle = 1;
         sSurveyCamera.usedLock = true;
     }
