@@ -1,4 +1,5 @@
 #include "global.h"
+#include "aquas_photo.h"
 #include "wolfen.h"
 #include "mods/hit64.c"
 #include "assets/ast_arwing.h"
@@ -1847,6 +1848,65 @@ void Display_CsLevelCompleteHandleCamera(Player* player) {
     }
 }
 
+// Three rings taper the visible light through the water. The camera uses
+// the same two frusta to decide what is inside the exposure.
+static void Display_AquasHeadlights(void) {
+    enum { SIDES = 8, RINGS = 3, LENS = SIDES * RINGS };
+    static Vtx vertices[2][2][LENS + 1];
+    static const f32 depth[RINGS] = { 0.0f, 0.38f, 1.0f };
+    static const u8 opacity[RINGS] = { 70, 45, 0 };
+
+    for (s32 i = 0; i < 2; i++) {
+        Vec3f start, end;
+        f32 radius;
+        if (!AquasPhoto_GetBeam(i, &start, &end, &radius)) {
+            return;
+        }
+
+        Vtx* v = vertices[gSysFrameCount & 1][i];
+        Vec3f dir = { end.x - start.x, end.y - start.y, end.z - start.z };
+        f32 length = VEC3F_MAG(&dir);
+        f32 exposure = AquasPhoto_Exposure();
+        for (s32 ring = 0; ring < RINGS; ring++) {
+            f32 width = AQUAS_PHOTO_NEAR_RADIUS + (radius - AQUAS_PHOTO_NEAR_RADIUS) * depth[ring];
+            for (s32 side = 0; side < SIDES; side++) {
+                Vtx* vertex = &v[ring * SIDES + side];
+                vertex->v.ob[0] = COS_DEG(side * 45) * width;
+                vertex->v.ob[1] = SIN_DEG(side * 45) * width;
+                vertex->v.ob[2] = length * depth[ring];
+                vertex->v.cn[0] = 255;
+                vertex->v.cn[1] = 15 + 240 * exposure;
+                vertex->v.cn[2] = 8 + 247 * exposure;
+                vertex->v.cn[3] = opacity[ring];
+            }
+        }
+        v[LENS].v.cn[0] = 255;
+        v[LENS].v.cn[1] = 88 + 167 * exposure;
+        v[LENS].v.cn[2] = 60 + 195 * exposure;
+        v[LENS].v.cn[3] = 240;
+
+        FrameInterpolation_RecordOpenChild("AquasHeadlight", i);
+        Matrix_Push(&gGfxMatrix);
+        Matrix_Translate(gGfxMatrix, start.x, start.y, start.z + gPathProgress, MTXF_APPLY);
+        Matrix_RotateY(gGfxMatrix, Math_Atan2F(dir.x, dir.z), MTXF_APPLY);
+        Matrix_RotateX(gGfxMatrix, -Math_Atan2F(dir.y, sqrtf(SQ(dir.x) + SQ(dir.z))), MTXF_APPLY);
+        Matrix_SetGfxMtx(&gMasterDisp);
+        RCP_SetupDL(&gMasterDisp, SETUPDL_13);
+        gSPVertex(gMasterDisp++, v, LENS + 1, 0);
+        for (s32 side = 0; side < SIDES; side++) {
+            s32 next = (side + 1) % SIDES;
+            gSP1Triangle(gMasterDisp++, LENS, side, next, 0);
+            for (s32 ring = 0; ring < RINGS - 1; ring++) {
+                s32 a = ring * SIDES + side;
+                s32 b = ring * SIDES + next;
+                gSP2Triangles(gMasterDisp++, a, b, b + SIDES, 0, a, b + SIDES, a + SIDES, 0);
+            }
+        }
+        Matrix_Pop(&gGfxMatrix);
+        FrameInterpolation_RecordCloseChild();
+    }
+}
+
 void Display_Update(void) {
     s32 i;
     Vec3f tempVec;
@@ -2071,6 +2131,7 @@ void Display_Update(void) {
     }
 
     if ((gCurrentLevel == LEVEL_AQUAS) && (gPlayer[0].state == PLAYERSTATE_ACTIVE)) {
+        Display_AquasHeadlights();
         Aquas_801AA20C();
     }
 

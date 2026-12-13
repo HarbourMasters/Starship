@@ -6,6 +6,7 @@
 
 #include "prevent_bss_reordering.h"
 #include "global.h"
+#include "aquas_encounters.h"
 #include "venom_mission.h"
 #include "bolse_station.h"
 #include "reverse_titania.h"
@@ -584,7 +585,7 @@ s32 D_radio_80178748; // set to 1, never used
 s32 sRadioCheckMouthFlag;
 
 void Radio_Draw(void) {
-    if (ReverseTitania_DrawRadio()) return;
+    if (ReverseTitania_DrawRadio() || AquasPhoto_DrawExchange()) return;
     s32 idx;
     RadioCharacterId radioCharId;
     u32 ret;

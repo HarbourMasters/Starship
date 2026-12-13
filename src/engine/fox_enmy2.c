@@ -1,4 +1,5 @@
 #include "global.h"
+#include "aquas_encounters.h"
 #include "assets/ast_arwing.h"
 #include "assets/ast_training.h"
 #include "assets/ast_corneria.h"
@@ -1841,6 +1842,10 @@ void ActorEvent_ProcessActions(ActorEvent* this) {
     Vec3f sp6C;
     Sprite* sprite;
 
+    if (gCurrentLevel == LEVEL_AQUAS && this->work_048 >= EVACT_1 && this->work_048 <= EVACT_8 &&
+        AquasPhoto_PassiveContact(this)) {
+        this->work_048 = EVACT_NONE;
+    }
     if ((gPlayer[0].state == PLAYERSTATE_ACTIVE) && (this->eventType != EVID_SARUMARINE_PERISCOPE) &&
         (this->eventType != EVID_ANDROSS_GATE) && (this->eventType != EVID_ANDROSS_GATE_2) &&
         (this->eventType != EVID_SY_ROBOT_1) && (this->eventType != EVID_SY_ROBOT_2) &&

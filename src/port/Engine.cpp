@@ -39,6 +39,7 @@
 #include <BlobFactory.h>
 #include <VertexFactory.h>
 #include "audio/GameAudio.h"
+#include "audio/AquasShutter.h"
 #include "audio/CrewChatter.h"
 #include "port/patches/DisplayListPatch.h"
 #include "port/mods/PortEnhancements.h"
@@ -59,6 +60,13 @@ bool gEnableGammaBoost = true;
 #include <macros.h>
 #include "sf64audio_provisional.h"
 void AudioThread_CreateNextAudioBuffer(int16_t* samples, uint32_t num_samples);
+}
+
+extern "C" int32_t gVolumeSettings[3];
+
+extern "C" void AquasPhoto_PlayShutter() {
+    float master = CVarGetFloat("gGameMasterVolume", 1.0f);
+    AquasShutter::pendingGain.store(static_cast<int>(1.8f * gVolumeSettings[AUDIO_TYPE_SFX] * master));
 }
 
 std::vector<uint8_t*> MemoryPool;
@@ -407,6 +415,7 @@ void GameEngine::HandleAudioThread() {
             AudioThread_CreateNextAudioBuffer(audio_buffer + i * (num_audio_samples * num_audio_channels),
                                               num_audio_samples);
         }
+        AquasShutter::Mix(audio_buffer, num_audio_samples * AUDIO_FRAMES_PER_UPDATE, num_audio_channels);
         CrewChatter_Mix(audio_buffer, num_audio_samples * AUDIO_FRAMES_PER_UPDATE, num_audio_channels);
 #ifdef PIPE_DEBUG
         if (outfile.is_open()) {

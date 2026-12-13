@@ -1,5 +1,6 @@
 #include "prevent_bss_reordering.h"
 #include "global.h"
+#include "aquas_encounters.h"
 #include "venom_mission.h"
 #include "reverse_titania.h"
 #include "fox_map.h"
@@ -2142,6 +2143,7 @@ void Player_CollisionCheck(Player* player) {
 
         for (i = 0, actor = &gActors[0]; i < ARRAY_COUNT(gActors); i++, actor++) {
             if ((actor->obj.status == OBJ_ACTIVE) && (actor->timer_0C2 == 0)) {
+                if (gCurrentLevel == LEVEL_AQUAS && AquasPhoto_PassiveContact(actor)) continue;
                 if (actor->obj.id == OBJ_ACTOR_ME_MOLAR_ROCK) {
                     temp_v0 = Player_CheckPolyCollision(player, actor->obj.id, actor->obj.pos.x, actor->obj.pos.y,
                                                         actor->obj.pos.z, actor->obj.rot.x, actor->obj.rot.y,
