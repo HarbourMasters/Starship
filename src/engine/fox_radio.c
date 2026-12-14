@@ -60,6 +60,8 @@ s32 func_radio_800BA7BC(u16* msg, s32 priority) {
 }
 
 void Radio_PlayMessage(u16* msg, RadioCharacterId character) {
+    if (AquasPhoto_ExchangeActive()) return;
+
     s32 voiceId = -1;
     VenomMission_RouteRadio(&msg, character, &voiceId);
     TeamId teamId;
@@ -525,6 +527,9 @@ static void Radio_DrawTextBox(u8* texture, u16* palette, f32 y, f32 scaleY, bool
 
 void Radio_DrawCustomDialogue(const RadioCustomMessage* dialogue, s32 visibleChars) {
     Radio_CalculatePositions();
+    if (dialogue->textBoxScaleX > 0.0f) {
+        gRadioTextBoxScaleX = dialogue->textBoxScaleX;
+    }
     Radio_DrawTextBox((u8*) aMsgWindowBgTex, (u16*) aMsgWindowBgTLUT, gRadioTextBoxPosY + 1.0f, 1.3f, false);
     dialogue->drawPortrait(dialogue->portraitId, gRadioPortraitPosX, gRadioPortraitPosY + 1.0f);
 

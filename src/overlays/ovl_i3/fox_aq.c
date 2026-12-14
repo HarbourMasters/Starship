@@ -72,7 +72,7 @@ typedef enum AqBacoonswork {
     /* 21 */ AQ_SWK_21,
     /* 22 */ AQ_SWK_22,
     /* 23 */ AQ_SWK_23,
-    /* 24 */ AQ_SWK_24,
+    /* 24 */ AQ_SWK_SURVEY_DISARMED,
     /* 25 */ AQ_SWK_25,
     /* 26 */ AQ_SWK_26,
     /* 27 */ AQ_SWK_27,
@@ -854,6 +854,19 @@ void Aquas_UpdateCamera(Player* player) {
     gCsCamEyeZ = 240.0f;
     gCsCamAtZ = player->trueZpos + (gPathProgress - 1.0f);
 
+    Boss* bacoon = AquasPhoto_EncounterBoss();
+    if (bacoon != NULL) {
+        f32 distance = gCsCamEyeZ - (bacoon->obj.pos.z + gPathProgress);
+        if (distance > gCsCamEyeZ - gCsCamAtZ) {
+            f32 projection = (gCsCamEyeZ - gCsCamAtZ) / distance;
+            f32 targetX = gCsCamEyeX + (bacoon->obj.pos.x - gCsCamEyeX) * projection;
+            f32 targetY = gCsCamEyeY + (bacoon->obj.pos.y - gCsCamEyeY) * projection;
+            Math_SmoothStepToF(&sBacoonViewBlend, 0.8f, 0.1f, 0.025f, 0.001f);
+            gCsCamAtX += (targetX - gCsCamAtX) * sBacoonViewBlend;
+            gCsCamAtY += (targetY - gCsCamAtY) * sBacoonViewBlend;
+        }
+    }
+
     Math_SmoothStepToF(&player->cam.eye.x, gCsCamEyeX, player->unk_014, 1000.0f, 0);
     Math_SmoothStepToF(&player->cam.eye.y, gCsCamEyeY, player->unk_014, 1000.0f, 0);
     Math_SmoothStepToF(&player->cam.eye.z, gCsCamEyeZ, 0.2f, 30.0f, 0.0f);
@@ -1051,6 +1064,13 @@ void Aquas_BlueMarineMove(Player* player) {
         if (player->vel.z <= 0.0f) {
             player->vel.z = 0.0f;
         }
+    }
+
+    Boss* bacoon = AquasPhoto_EncounterBoss();
+    if (bacoon != NULL && player->vel.z < 0.0f) {
+        // The pilot can steer and aim while the boat holds outside the shell.
+        f32 approach = player->pos.z - bacoon->obj.pos.z - 2000.0f;
+        player->vel.z *= CLAMP(approach / 500.0f, 0.0f, 1.0f);
     }
 
     player->pos.z += player->vel.z;
@@ -1922,6 +1942,8 @@ void Aquas_Actor256_Init(Actor256* this) {
 void Aquas_Actor256_Update(Actor256* this) {
     s32 i;
 
+    if (AquasPhoto_Survey()) this->dmgType = DMG_NONE;
+
     switch (this->state) {
         case 0:
             this->obj.pos.y = fabsf(D_i3_801C4308[10] * 15.0f) + 347.0f;
@@ -2209,6 +2231,8 @@ void Aquas_Actor257_Update(Actor257* this) {
     Vec3f sp4C;
     Actor* sp48;
 
+    if (AquasPhoto_Survey()) this->dmgType = DMG_NONE;
+
     if (this->state < 4) {
         i = this->iwork[0];
 
@@ -2262,7 +2286,7 @@ void Aquas_Actor257_Update(Actor257* this) {
 
     switch (this->state) {
         case 0:
-            if (gBosses[0].state >= 10 && !AquasPhoto_Survey()) {
+            if (gBosses[0].state >= 10) {
                 this->timer_0BC = D_i3_801BFBB0[this->iwork[0]] + RAND_FLOAT(20.0f);
                 this->health = 90;
                 this->state++;
@@ -2307,7 +2331,7 @@ void Aquas_Actor257_Update(Actor257* this) {
                 i = -1;
             }
 
-            if ((this->iwork[1] == 13) && (i < 0)) {
+            if ((this->iwork[1] == 13) && (i < 0) && !(AquasPhoto_Survey() && sBacoonPhotographed)) {
                 AUDIO_PLAY_SFX(NA_SE_EN_SANADA_APPEAR, this->sfxSource, 4);
                 for (i = 0, sp48 = &gActors[0]; i < ARRAY_COUNT(gActors); i++, sp48++) {
                     if (sp48->obj.status == OBJ_FREE) {
@@ -2577,7 +2601,7 @@ void Aquas_801B1008(AqBacoon* this, s32 timer) {
         D_i3_801C4308[79] = -28.0f;
         this->swork[AQ_SWK_19] = timer;
         this->swork[AQ_SWK_0] = 0;
-        if (this->swork[AQ_SWK_22] == 0) {
+        if (this->swork[AQ_SWK_22] == 0 && !(AquasPhoto_Survey() && sBacoonPhotographed)) {
             Radio_PlayMessage(gMsg_ID_15110, RCID_PEPPY);
         }
         this->swork[AQ_SWK_22]++;
@@ -2647,6 +2671,42 @@ void Aquas_AqBacoon_Init(AqBacoon* this) {
     AUDIO_PLAY_SFX(NA_SE_EN_SHELL_BEAT, this->sfxSource, 4);
 }
 
+// The retail fight advances when the player destroys the shell's supports.
+// On the survey route the intact boss cycles its own attacks instead.
+static void Aquas_SurveyBacoonOpenShell(AqBacoon* boss) {
+    boss->state = 10;
+    boss->timer_05A = 120;
+    boss->timer_052 = 100;
+    boss->timer_056 = 0;
+    boss->swork[AQ_SWK_0] = 1;
+}
+
+static void Aquas_SurveyBacoonDisarm(AqBacoon* boss) {
+    if (!boss->swork[AQ_SWK_SURVEY_DISARMED]) {
+        boss->swork[AQ_SWK_SURVEY_DISARMED] = 1;
+        for (s32 i = 0; i < ARRAY_COUNT(gActors); i++) {
+            Actor* actor = &gActors[i];
+            if (actor->obj.status != OBJ_FREE && (actor->obj.id == OBJ_ACTOR_AQ_PEARL || actor->obj.id == OBJ_ACTOR_255)) {
+                Object_Kill(&actor->obj, actor->sfxSource);
+            }
+        }
+        for (s32 i = 0; i < ARRAY_COUNT(gEffects); i++) {
+            if (gEffects[i].obj.status != OBJ_FREE && gEffects[i].obj.id == OBJ_EFFECT_348) {
+                Object_Kill(&gEffects[i].obj, gEffects[i].sfxSource);
+            }
+        }
+        if (boss->swork[AQ_SWK_0] == 4) {
+            boss->swork[AQ_SWK_0] = 0;
+            boss->timer_058 = 0;
+            gPlayer[0].boostCooldown = 0;
+        }
+        gCameraShake = 0;
+        Audio_KillSfxBySourceAndId(boss->sfxSource, NA_SE_WATER_PRESSURE);
+        gShowBossHealth = false;
+    }
+    Math_SmoothStepToF(&D_i3_801C41B8[24], 0.0f, 0.2f, 2.0f, 0.001f);
+}
+
 // OBJ_BOSS_AQ_BACOON action
 #ifdef NON_MATCHING
 //  unclear how to use the 4 indices
@@ -2679,13 +2739,22 @@ void Aquas_AqBacoon_Update(AqBacoon* this) {
     gBossFrameCount++;
     if (AquasPhoto_Survey()) {
         this->dmgType = DMG_NONE;
-        if (this->state >= 10) {
-            AquasPhoto_FinishExposure();
-            // Bacoon holds its shell open for the photograph.
-            gShowBossHealth = false;
-            Math_SmoothStepToF(&D_i3_801C4308[10], -28.0f, 0.1f, 0.4f, 0.0f);
-            return;
+        if (sBacoonPhotographed) {
+            Aquas_SurveyBacoonDisarm(this);
         }
+    }
+
+    if (AquasPhoto_ExchangeActive() && sExchangePage >= ARRAY_COUNT(sAquasExchange) - 2) {
+        // On Wolf's final reply, Bacoon relaxes and closes its shell.
+        Math_SmoothStepToF(&D_i3_801C4308[10], 0.0f, 0.1f, 2.0f, 0.05f);
+        Math_SmoothStepToF(&D_i3_801C4308[12], 0.0f, 0.1f, 2.0f, 0.05f);
+        Math_SmoothStepToF(&D_i3_801C4308[13], 0.0f, 0.1f, 2.0f, 0.05f);
+        if (!sBacoonSettled && D_i3_801C4308[10] == 0.0f && D_i3_801C4308[12] == 0.0f &&
+            D_i3_801C4308[13] == 0.0f) {
+            sBacoonSettled = true;
+            AUDIO_PLAY_SFX(NA_SE_EN_SHELL_CLOSE, this->sfxSource, 4);
+        }
+        return;
     }
 
     switch (this->state) {
@@ -2811,7 +2880,11 @@ void Aquas_AqBacoon_Update(AqBacoon* this) {
 
         case 9:
             if (this->timer_056 == 0) {
-                this->state = 10;
+                if (AquasPhoto_Survey()) {
+                    Aquas_SurveyBacoonOpenShell(this);
+                } else {
+                    this->state = 10;
+                }
             }
             break;
 
@@ -2819,26 +2892,44 @@ void Aquas_AqBacoon_Update(AqBacoon* this) {
         case 11:
         case 12:
             Aquas_801B1008(this, 500);
+            if (AquasPhoto_Survey() && this->timer_05A == 0) {
+                this->state = 13;
+                this->timer_05A = 75;
+            }
             break;
 
         case 13:
             Aquas_801B1008(this, 60);
+            if (AquasPhoto_Survey() && this->timer_05A == 0) {
+                this->state = 14;
+                this->timer_056 = 60;
+                this->swork[AQ_SWK_0] = 2;
+            }
             break;
 
         case 14:
+            if (AquasPhoto_Survey()) {
+                Math_SmoothStepToF(&D_i3_801C4308[10], -65.0f, 0.1f, 2.0f, 0.01f);
+                Math_SmoothStepToF(&D_i3_801C4308[12], -45.0f, 0.1f, 2.0f, 0.01f);
+            }
             if (this->timer_056 == 58) {
                 AUDIO_PLAY_SFX(NA_SE_EN_SHELL_FILLOPEN, this->sfxSource, 4);
             }
             if ((this->timer_056 == 0) && (D_i3_801C4308[12] <= -44.0f)) {
                 this->swork[AQ_SWK_2] = this->swork[AQ_SWK_3] = 20;
                 this->state = 15;
+                if (AquasPhoto_Survey()) this->timer_05A = 180;
             }
-            if (this->timer_056 == 40) {
+            if (this->timer_056 == 40 && !(AquasPhoto_Survey() && sBacoonPhotographed)) {
                 Radio_PlayMessage(gMsg_ID_15140, RCID_PEPPY);
             }
             break;
 
         case 15:
+            if (AquasPhoto_Survey() && this->timer_05A == 0) {
+                Aquas_SurveyBacoonOpenShell(this);
+                break;
+            }
             if (this->swork[AQ_SWK_2] == 0) {
                 this->swork[AQ_SWK_2] = 100 + RAND_INT(50.0f);
             }
@@ -2991,7 +3082,7 @@ void Aquas_AqBacoon_Update(AqBacoon* this) {
 
                 AUDIO_PLAY_SFX(NA_SE_EN_SHELL_CLOSE, this->sfxSource, 4);
 
-                if (this->state < 14 && !AquasPhoto_Survey()) {
+                if (this->state < 14 && (!AquasPhoto_Survey() || (this->state >= 10 && !sBacoonPhotographed))) {
                     for (i3 = 0, actor = &gActors[0]; i3 < ARRAY_COUNT(gActors); i3++, actor++) {
                         if ((actor->obj.id == OBJ_ACTOR_AQ_GAROA) && (actor->obj.status == OBJ_ACTIVE)) {
                             actor->iwork[0] = 1;
@@ -3331,7 +3422,7 @@ void Aquas_AqBacoon_Update(AqBacoon* this) {
                 D_i3_801C42A0[i7 + 10]++;
                 if (D_i3_801C42A0[i7 + 10] >= D_i3_801C00E0[i2]) {
                     this->swork[AQ_SWK_4 + i7]++;
-                    if (this->swork[AQ_SWK_4 + i7] == 2) {
+                    if (this->swork[AQ_SWK_4 + i7] == 2 && !(AquasPhoto_Survey() && sBacoonPhotographed)) {
                         i = 4;
                         if (D_i3_801C42A0[23] == 0) {
 
@@ -3536,7 +3627,7 @@ void Aquas_AqBacoon_Update(AqBacoon* this) {
     if (this->swork[AQ_SWK_19] != 0) {
         this->swork[AQ_SWK_19]--;
     }
-    if (this->swork[AQ_SWK_26] == gBossFrameCount) {
+    if (this->swork[AQ_SWK_26] == gBossFrameCount && !(AquasPhoto_Survey() && sBacoonPhotographed)) {
         gShowBossHealth = true;
     }
     if (this->swork[AQ_SWK_26] < gBossFrameCount) {

@@ -1,8 +1,10 @@
 /* Aquarium wildlife, including the event-scripted species. */
+#include "assets/ast_common.h"
 #include "assets/ast_star_wolf.h"
+#include "port/audio/CrewChatter.h"
 #include <string.h>
 
-enum { AQ_RAPID_FRAMES = 90, AQ_CALM_FRAMES = 45, AQ_LINE_FRAMES = 105 };
+enum { AQ_RAPID_FRAMES = 90, AQ_CALM_FRAMES = 45 };
 typedef struct {
     u32 generation;
     bool seen;
@@ -12,10 +14,16 @@ typedef struct {
 
 static AquasPhotoSubject sSubjects[ARRAY_COUNT(gActors)];
 static bool sBacoonPhotographed;
+static bool sBacoonSettled;
+static f32 sBacoonViewBlend;
+static s32 sExchangePage;
 static s32 sExchangeFrame;
+static s32 sExchangeLength;
+static s32 sExchangeVisible;
+static u16 sExchangeText[96];
 
 static bool AquasPhoto_Survey(void) {
-    return gCurrentLevel == LEVEL_AQUAS && !gVersusMode && Campaign_IsReverse();
+    return gCurrentLevel == LEVEL_AQUAS && !gVersusMode;
 }
 
 bool AquasPhoto_IsCreature(const Actor* actor) {
@@ -42,7 +50,12 @@ bool AquasPhoto_IsCreature(const Actor* actor) {
 void AquasPhoto_ResetEncounters(void) {
     memset(sSubjects, 0, sizeof(sSubjects));
     sBacoonPhotographed = false;
+    sBacoonSettled = false;
+    sBacoonViewBlend = 0.0f;
+    sExchangePage = 0;
     sExchangeFrame = 0;
+    sExchangeLength = 0;
+    sExchangeVisible = 0;
 }
 
 static AquasPhotoSubject* AquasPhoto_Subject(const Actor* actor) {
@@ -63,18 +76,17 @@ void AquasPhoto_UpdateTemper(const Actor* actor) {
     }
 }
 
-void AquasPhoto_RecordCreature(Actor* actor, bool rapid) {
+bool AquasPhoto_RecordCreature(Actor* actor, bool rapid) {
     AquasPhotoSubject* subject = AquasPhoto_Subject(actor);
+    bool firstPhoto = !subject->seen;
     bool defensive = actor->obj.id == OBJ_ACTOR_AQ_SQUID || actor->obj.id == OBJ_ACTOR_AQ_OYSTER;
-    if (!subject->seen) {
-        gHitCount++;
-        D_ctx_80177850 = 15;
-        subject->seen = true;
-    } else if (defensive && rapid && gGameFrameCount - subject->lastPhoto < AQ_RAPID_FRAMES &&
-               Rand_ZeroOne() < 0.5f) {
+    if (subject->seen && defensive && rapid && gGameFrameCount - subject->lastPhoto < AQ_RAPID_FRAMES &&
+        Rand_ZeroOne() < 0.5f) {
         subject->calmTimer = AQ_CALM_FRAMES;
     }
+    subject->seen = true;
     subject->lastPhoto = gGameFrameCount;
+    return firstPhoto;
 }
 
 static bool AquasPhoto_CanAttack(const Actor* actor) {
@@ -82,8 +94,14 @@ static bool AquasPhoto_CanAttack(const Actor* actor) {
 }
 
 bool AquasPhoto_PassiveContact(const Actor* actor) {
-    return AquasPhoto_Survey() && (AquasPhoto_IsCreature(actor) || actor->obj.id == OBJ_ACTOR_256 ||
-           actor->obj.id == OBJ_ACTOR_257 || actor->obj.id == OBJ_ACTOR_AQ_PEARL) && !AquasPhoto_CanAttack(actor);
+    if (!AquasPhoto_Survey()) {
+        return false;
+    }
+    if (actor->obj.id == OBJ_ACTOR_AQ_PEARL || actor->obj.id == OBJ_ACTOR_255) {
+        return sBacoonPhotographed;
+    }
+    return (AquasPhoto_IsCreature(actor) || actor->obj.id == OBJ_ACTOR_256 ||
+            actor->obj.id == OBJ_ACTOR_257) && !AquasPhoto_CanAttack(actor);
 }
 
 bool AquasPhoto_BossReady(const Boss* boss) {
@@ -97,94 +115,144 @@ void AquasPhoto_RecordBoss(Boss* boss) {
     }
     sBacoonPhotographed = true;
     gShowBossHealth = false;
-    gHitCount++;
-    D_ctx_80177850 = 15;
+    gRadioState = 0;
+    Audio_ClearVoice();
     SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM, 40);
+    SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_FANFARE, 40);
     gTeamLowHealthMsgTimer = -1;
 }
 
-static void AquasPhoto_FinishExposure(void) {
-    if (sBacoonPhotographed && gPlayer[0].state == PLAYERSTATE_ACTIVE && AquasPhoto_Exposure() <= 0.0f) {
-        gPlayer[0].state = PLAYERSTATE_LEVEL_COMPLETE;
-        gPlayer[0].csState = 0;
+enum { AQ_RADIO_BACOON = -1, AQ_RADIO_PAGE_HOLD = 32 };
+
+typedef struct {
+    const char* name;
+    s32 speaker;
+    const char* text;
+    s32 holdFrames;
+} AquasRadioPage;
+
+static const AquasRadioPage sAquasExchange[] = {
+    { "WOLF", RCID_FOX, "I got a photo of the creature!\nAre y'all seeing this?", 60 },
+    { "BACOON", AQ_RADIO_BACOON, "Invaders! Go... Away! If you\nshoot at me I will fuck you\nup!", 0 },
+    { "WOLF", RCID_FOX, "Oh great, it talks!", 0 },
+    { "KRYSTAL", RCID_PEPPY, "It ... what? Wolf's got\ndamned nitrogen narcosis!", 30 },
+    { "KAMI", RCID_SLIPPY, "Wait a minute, what if it's\ntelepathic? This is good!", 0 },
+    { "KAMI", RCID_SLIPPY, "Wolf: express that you mean\nno harm, and then surface\nslowly.", 0 },
+    { "BACOON", AQ_RADIO_BACOON, "You are not firing?", 0 },
+    { "WOLF", RCID_FOX, "Easy there, we are just here\nto take pictures of the\npollution, I was just leaving.", 0 },
+    { "BACOON", AQ_RADIO_BACOON, "Taking ... my picture? Not\nfor hydrocarbon speculation?", 0 },
+    { "WOLF", RCID_FOX, "I know some of those words,\nbut really, I am here just to\ntake pictures.", 0 },
+    { "WOLF", RCID_FOX, "The sub has no weapons.", 0 },
+};
+
+static u16 AquasPhoto_RadioGlyph(char ch) {
+    if (ch >= 'A' && ch <= 'Z') return MSGCHAR_A + ch - 'A';
+    if (ch >= 'a' && ch <= 'z') return MSGCHAR_a + ch - 'a';
+    switch (ch) {
+        case '\n': return MSGCHAR_NWL;
+        case '!': return MSGCHAR_EXM;
+        case '?': return MSGCHAR_QST;
+        case ',': return MSGCHAR_CMA;
+        case '.': return MSGCHAR_PRD;
+        case '\'': return MSGCHAR_APS;
+        case ':': return MSGCHAR_CLN;
+        default: return MSGCHAR_SPC;
     }
 }
 
-/* Keep the living Bacoon in view while its message comes through. */
-bool AquasPhoto_Complete(Player* player) {
-    if (!AquasPhoto_Survey() || !sBacoonPhotographed) {
-        return false;
+bool AquasPhoto_ExchangeActive(void) {
+    return gGameState == GSTATE_PLAY && AquasPhoto_Survey() && sBacoonPhotographed &&
+           gPlayer[0].state == PLAYERSTATE_ACTIVE;
+}
+
+static Boss* AquasPhoto_EncounterBoss(void) {
+    Boss* boss = &gBosses[0];
+    if (AquasPhoto_ExchangeActive() && boss->obj.status == OBJ_ACTIVE && boss->obj.id == OBJ_BOSS_AQ_BACOON) {
+        return boss;
     }
-    sExchangeFrame++;
-    if (sExchangeFrame == 3 * AQ_LINE_FRAMES) {
-        AUDIO_PLAY_BGM(NA_BGM_COURSE_CLEAR);
-        gLevelClearScreenTimer = 100;
-    } else if (sExchangeFrame == 3 * AQ_LINE_FRAMES + 105) {
-        gShowLevelClearStatusScreen = true;
-    } else if (sExchangeFrame >= 3 * AQ_LINE_FRAMES + 225) {
-        gShowLevelClearStatusScreen = false;
+    return NULL;
+}
+
+static void AquasPhoto_UpdateExchange(Player* player) {
+    if (!AquasPhoto_ExchangeActive()) {
+        return;
+    }
+    if (sExchangePage == ARRAY_COUNT(sAquasExchange)) {
+        // Match the stock handoff to the surface sequence, after fading out of playable Aquas.
         gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
         gFillScreenAlphaTarget = 255;
-        gFillScreenAlphaStep = 5;
+        gFillScreenAlphaStep = 8;
         if (gFillScreenAlpha == 255) {
-            gLeveLClearStatus[LEVEL_AQUAS] = Play_CheckMedalStatus(150) + 1;
-            player->state = PLAYERSTATE_NEXT;
-            player->csTimer = 0;
-            gFadeoutType = 4;
-            Audio_FadeOutAll(10);
+            gRadioState = 0;
+            player->state = PLAYERSTATE_LEVEL_COMPLETE;
+            player->csState = 10;
+            gCsFrameCount = 280;
         }
+        return;
     }
-    return true;
+
+    const AquasRadioPage* page = &sAquasExchange[sExchangePage];
+    if (sExchangeFrame == 0) {
+        sExchangeLength = strlen(page->text);
+        for (s32 i = 0; i < sExchangeLength; i++) {
+            sExchangeText[i] = AquasPhoto_RadioGlyph(page->text[i]);
+        }
+        sExchangeText[sExchangeLength] = MSGCHAR_END;
+        sExchangeVisible = 0;
+    }
+
+    s32 ticksPerGlyph = page->speaker == AQ_RADIO_BACOON ? 2 : 1;
+    s32 visible = MIN(sExchangeLength, sExchangeFrame / ticksPerGlyph + 1);
+    if (visible > sExchangeVisible && page->speaker == AQ_RADIO_BACOON) {
+        AquasPhoto_BacoonBlip(sExchangeText[visible - 1]);
+    }
+    sExchangeVisible = visible;
+    s32 holdFrames = page->holdFrames > 0 ? page->holdFrames : AQ_RADIO_PAGE_HOLD;
+    s32 pageFrames = sExchangeLength * ticksPerGlyph + holdFrames;
+    if (++sExchangeFrame >= pageFrames) {
+        if ((sExchangePage == ARRAY_COUNT(sAquasExchange) - 1) && !sBacoonSettled && AquasPhoto_EncounterBoss()) {
+            sExchangeFrame = pageFrames;
+            return;
+        }
+        sExchangePage++;
+        sExchangeFrame = 0;
+    }
 }
 
 static void AquasPhoto_RadioPortrait(s32 speaker, f32 x, f32 y) {
-    if (speaker == RCID_WOLF) {
-        RCP_SetupDL(&gMasterDisp, SETUPDL_76_POINT);
-        gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
-        Lib_TextureRect_RGBA16(&gMasterDisp, (u16*) D_STAR_WOLF_F00B580, 44, 44, x, y, 1, 1);
+    const char* textureName = NULL;
+    bool talking = sExchangeVisible < sExchangeLength && (sExchangeFrame & 4);
+    switch (speaker) {
+        case RCID_FOX:
+            textureName = talking ? "roster/wolf/v0/portrait-open" : "roster/wolf/v0/portrait";
+            break;
+        case RCID_PEPPY:
+            textureName = talking ? "roster/krystal/v0/portrait-open" : "roster/krystal/v0/portrait";
+            break;
+        case RCID_SLIPPY:
+            textureName = talking ? "roster/kami/v0/portrait-open" : "roster/kami/v0/portrait";
+            break;
     }
+    u16* portrait = textureName ? ResourceGetDataByName(textureName) : (u16*) D_1008D60;
+    if (!portrait) portrait = (u16*) D_STAR_WOLF_F00B580;
+
+    RCP_SetupDL(&gMasterDisp, SETUPDL_76_POINT);
+    gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+    Lib_TextureRect_RGBA16(&gMasterDisp, portrait, 44, 44, x, y, 1, 1);
 }
 
-/* Got the picture. Was that a voice? */
-static u16 sWolfCall[] = {
-    MSGCHAR_G, MSGCHAR_o, MSGCHAR_t, MSGCHAR_SPC, MSGCHAR_t, MSGCHAR_h, MSGCHAR_e, MSGCHAR_SPC,
-    MSGCHAR_p, MSGCHAR_i, MSGCHAR_c, MSGCHAR_t, MSGCHAR_u, MSGCHAR_r, MSGCHAR_e, MSGCHAR_PRD,
-    MSGCHAR_NWL, MSGCHAR_W, MSGCHAR_a, MSGCHAR_s, MSGCHAR_SPC, MSGCHAR_t, MSGCHAR_h, MSGCHAR_a,
-    MSGCHAR_t, MSGCHAR_SPC, MSGCHAR_a, MSGCHAR_SPC, MSGCHAR_v, MSGCHAR_o, MSGCHAR_i, MSGCHAR_c,
-    MSGCHAR_e, MSGCHAR_QST, MSGCHAR_END,
-};
-
-/* Take my likeness. Leave my children in peace. */
-static u16 sBacoonReply[] = {
-    MSGCHAR_T, MSGCHAR_a, MSGCHAR_k, MSGCHAR_e, MSGCHAR_SPC, MSGCHAR_m, MSGCHAR_y, MSGCHAR_SPC,
-    MSGCHAR_l, MSGCHAR_i, MSGCHAR_k, MSGCHAR_e, MSGCHAR_n, MSGCHAR_e, MSGCHAR_s, MSGCHAR_s,
-    MSGCHAR_PRD, MSGCHAR_NWL, MSGCHAR_L, MSGCHAR_e, MSGCHAR_a, MSGCHAR_v, MSGCHAR_e, MSGCHAR_SPC,
-    MSGCHAR_m, MSGCHAR_y, MSGCHAR_SPC, MSGCHAR_c, MSGCHAR_h, MSGCHAR_i, MSGCHAR_l, MSGCHAR_d,
-    MSGCHAR_r, MSGCHAR_e, MSGCHAR_n, MSGCHAR_NWL, MSGCHAR_i, MSGCHAR_n, MSGCHAR_SPC, MSGCHAR_p,
-    MSGCHAR_e, MSGCHAR_a, MSGCHAR_c, MSGCHAR_e, MSGCHAR_PRD, MSGCHAR_END,
-};
-
-/* You have my word. We're surfacing. */
-static u16 sWolfReply[] = {
-    MSGCHAR_Y, MSGCHAR_o, MSGCHAR_u, MSGCHAR_SPC, MSGCHAR_h, MSGCHAR_a, MSGCHAR_v, MSGCHAR_e,
-    MSGCHAR_SPC, MSGCHAR_m, MSGCHAR_y, MSGCHAR_SPC, MSGCHAR_w, MSGCHAR_o, MSGCHAR_r, MSGCHAR_d,
-    MSGCHAR_PRD, MSGCHAR_NWL, MSGCHAR_W, MSGCHAR_e, MSGCHAR_APS, MSGCHAR_r, MSGCHAR_e, MSGCHAR_SPC,
-    MSGCHAR_s, MSGCHAR_u, MSGCHAR_r, MSGCHAR_f, MSGCHAR_a, MSGCHAR_c, MSGCHAR_i, MSGCHAR_n,
-    MSGCHAR_g, MSGCHAR_PRD, MSGCHAR_END,
-};
-
 bool AquasPhoto_DrawExchange(void) {
-    static const RadioCustomMessage dialogue[] = {
-        { "WOLF", sWolfCall, RCID_WOLF, AquasPhoto_RadioPortrait },
-        { "BACOON", sBacoonReply, -1, AquasPhoto_RadioPortrait },
-        { "WOLF", sWolfReply, RCID_WOLF, AquasPhoto_RadioPortrait },
-    };
-    if (!AquasPhoto_Survey() || gGameState != GSTATE_PLAY || !sBacoonPhotographed ||
-        gPlayer[0].state != PLAYERSTATE_LEVEL_COMPLETE || sExchangeFrame >= ARRAY_COUNT(dialogue) * AQ_LINE_FRAMES) {
+    if (!AquasPhoto_ExchangeActive()) {
         return false;
     }
-    if (gPlayState != PLAY_PAUSE) {
-        Radio_DrawCustomDialogue(&dialogue[sExchangeFrame / AQ_LINE_FRAMES], (sExchangeFrame % AQ_LINE_FRAMES) * 2);
+    if (gPlayState != PLAY_PAUSE && sExchangeFrame > 0 && sExchangePage < ARRAY_COUNT(sAquasExchange)) {
+        const AquasRadioPage* page = &sAquasExchange[sExchangePage];
+        RadioCustomMessage dialogue = { page->name, sExchangeText, page->speaker, AquasPhoto_RadioPortrait, 7.05f };
+        Radio_DrawCustomDialogue(&dialogue, sExchangeVisible);
+        if (page->speaker != AQ_RADIO_BACOON) {
+            CrewChatter_Observe(page->speaker, page, sExchangeVisible, sExchangeText[sExchangeVisible - 1],
+                                gVolumeSettings[AUDIO_TYPE_VOICE] / 99.0f);
+        }
     }
     return true;
 }

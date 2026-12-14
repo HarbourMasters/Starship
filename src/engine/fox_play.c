@@ -2069,6 +2069,9 @@ void Player_CollisionCheck(Player* player) {
         }
 
         for (i = 0, boss = &gBosses[0]; i < ARRAY_COUNT(gBosses); i++, boss++) {
+            if (gCurrentLevel == LEVEL_AQUAS && !gVersusMode && boss->obj.id == OBJ_BOSS_AQ_BACOON) {
+                continue;
+            }
             if (boss->obj.status == OBJ_ACTIVE) {
                 if ((boss->obj.id == OBJ_BOSS_VE2_BASE) || (boss->obj.id == OBJ_BOSS_FO_BASE) ||
                     (boss->obj.id == OBJ_BOSS_SZ_GREAT_FOX) || (boss->obj.id == OBJ_BOSS_BO_BASE)) {

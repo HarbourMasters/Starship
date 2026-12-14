@@ -2,7 +2,7 @@
 enum {
     PHOTO_FOCUS_FRAMES = 6,
     PHOTO_RISE_FRAMES = 22,
-    PHOTO_WHITE_FRAMES = 5,
+    PHOTO_WHITE_FRAMES = 15,
     PHOTO_FADE_FRAMES = 27,
     PHOTO_RAPID_FRAMES = 90,
 };
@@ -17,20 +17,27 @@ static struct {
     s32 focusId;
     s32 steadyFrames;
     bool usedLock;
-    s32 cycle;
+    bool autoMode;
+    bool exposing;
+    s32 whiteFrames;
     s32 sinceShutter;
     f32 exposure;
 } sSurveyCamera;
 
 static void AquasPhoto_Reset(void) {
     memset(&sSurveyCamera, 0, sizeof(sSurveyCamera));
+    sSurveyCamera.autoMode = true;
     sSurveyCamera.sinceShutter = PHOTO_RAPID_FRAMES;
     AquasPhoto_ResetEncounters();
 }
 
 bool AquasPhoto_Active(void) {
-    return gCurrentLevel == LEVEL_AQUAS && !gVersusMode && Campaign_IsReverse() &&
+    return gCurrentLevel == LEVEL_AQUAS && !gVersusMode &&
            gPlayer[0].state == PLAYERSTATE_ACTIVE && gPlayer[0].form == FORM_BLUE_MARINE;
+}
+
+bool AquasPhoto_AutoEnabled(void) {
+    return sSurveyCamera.autoMode;
 }
 
 f32 AquasPhoto_Exposure(void) {
@@ -133,18 +140,18 @@ static bool AquasPhoto_BossInFrame(Boss* boss, Vec3f* focus) {
 
 static void AquasPhoto_Update(Player* player) {
     AquasPhoto_Aim(player);
+    if (gInputPress->button & A_BUTTON) {
+        sSurveyCamera.autoMode = !sSurveyCamera.autoMode;
+        sSurveyCamera.steadyFrames = 0;
+        sSurveyCamera.usedLock = false;
+    }
     if (sSurveyCamera.sinceShutter < PHOTO_RAPID_FRAMES) {
         sSurveyCamera.sinceShutter++;
     }
 
-    // Re-evaluate all subjects on the shutter tick. A fish can swim into or out of the photograph.
-    bool shutter = sSurveyCamera.cycle == PHOTO_RISE_FRAMES;
-    if (shutter) {
-        sSurveyCamera.exposure = 1.0f;
-        AquasPhoto_PlayShutter();
-    }
-    bool rapid = sSurveyCamera.sinceShutter < PHOTO_RAPID_FRAMES;
-    bool registered = false;
+    // Collect exactly the subjects inside the beams on this simulation tick.
+    Actor* subjects[ARRAY_COUNT(gActors)];
+    s32 numSubjects = 0;
     Vec3f* dir = &sSurveyCamera.direction;
     Vec3f focus = { player->pos.x + dir->x * 1200, player->pos.y + dir->y * 1200, player->trueZpos + dir->z * 1200 };
     f32 closest = PHOTO_REACH + 100.0f;
@@ -156,10 +163,7 @@ static void AquasPhoto_Update(Player* player) {
             AquasPhoto_BeamStrength(&actor->obj.pos) <= 0.0f) {
             continue;
         }
-        if (shutter) {
-            AquasPhoto_RecordCreature(actor, rapid);
-            registered = true;
-        }
+        subjects[numSubjects++] = actor;
         f32 distance = player->trueZpos - actor->obj.pos.z;
         if (distance < closest) {
             closest = distance;
@@ -169,14 +173,11 @@ static void AquasPhoto_Update(Player* player) {
         }
     }
     Vec3f bossPoint;
-    if (AquasPhoto_BossInFrame(&gBosses[0], &bossPoint)) {
+    bool bossInFrame = AquasPhoto_BossInFrame(&gBosses[0], &bossPoint);
+    if (bossInFrame) {
         focus = bossPoint;
         target = 777; // Aquas boss reticle convention
         targetId = OBJ_BOSS_AQ_BACOON;
-        if (shutter) {
-            AquasPhoto_RecordBoss(&gBosses[0]);
-            registered = true;
-        }
     }
     D_i3_801C41B8[0] = focus.x;
     D_i3_801C41B8[1] = focus.y;
@@ -188,32 +189,47 @@ static void AquasPhoto_Update(Player* player) {
         sSurveyCamera.steadyFrames = 0;
         sSurveyCamera.usedLock = false;
     }
-    if (target && sSurveyCamera.steadyFrames < PHOTO_FOCUS_FRAMES) {
+    if (sSurveyCamera.autoMode && target && sSurveyCamera.steadyFrames < PHOTO_FOCUS_FRAMES) {
         sSurveyCamera.steadyFrames++;
     }
     bool locked = !sSurveyCamera.usedLock && sSurveyCamera.steadyFrames == PHOTO_FOCUS_FRAMES;
-    if (!sSurveyCamera.cycle && (locked || (gInputPress->button & B_BUTTON))) {
-        sSurveyCamera.cycle = 1;
+    if (!sSurveyCamera.exposing && sExchangePage < ARRAY_COUNT(sAquasExchange) && AquasPhoto_ShutterReady() &&
+        (locked || (gInputPress->button & B_BUTTON))) {
+        sSurveyCamera.exposing = true;
         sSurveyCamera.usedLock = true;
     }
-    if (sSurveyCamera.cycle) {
-        s32 tick = sSurveyCamera.cycle;
-        s32 endWhite = PHOTO_RISE_FRAMES + PHOTO_WHITE_FRAMES;
-        s32 endFade = endWhite + PHOTO_FADE_FRAMES;
-        if (tick <= PHOTO_RISE_FRAMES) {
-            sSurveyCamera.exposure = (f32) tick / PHOTO_RISE_FRAMES;
-        } else if (tick <= endWhite) {
+    if (sSurveyCamera.exposing) {
+        // Resume from the current brightness when retaking during the fade.
+        sSurveyCamera.exposure += 1.0f / PHOTO_RISE_FRAMES;
+        if (sSurveyCamera.exposure >= 1.0f - 0.000001f) {
             sSurveyCamera.exposure = 1.0f;
-        } else {
-            sSurveyCamera.exposure = (f32) (endFade - tick) / PHOTO_FADE_FRAMES;
+            sSurveyCamera.exposing = false;
+            sSurveyCamera.whiteFrames = PHOTO_WHITE_FRAMES;
+            AquasPhoto_PlayShutter();
+            bool rapid = sSurveyCamera.sinceShutter < PHOTO_RAPID_FRAMES;
+            bool newSubject = bossInFrame;
+            for (s32 i = 0; i < numSubjects; i++) {
+                if (AquasPhoto_RecordCreature(subjects[i], rapid)) {
+                    newSubject = true;
+                }
+            }
+            if (bossInFrame) {
+                AquasPhoto_RecordBoss(&gBosses[0]);
+            }
+            if (newSubject) {
+                gHitCount += 5;
+                D_ctx_80177850 = 15;
+            }
+            if (numSubjects || bossInFrame) {
+                sSurveyCamera.usedLock = true;
+                AUDIO_PLAY_SFX(NA_SE_RING_PASS, gDefaultSfxSource, 4);
+            }
+            sSurveyCamera.sinceShutter = 0;
         }
-        sSurveyCamera.cycle = tick == endFade ? 0 : tick + 1;
+    } else if (sSurveyCamera.whiteFrames > 0) {
+        sSurveyCamera.whiteFrames--;
+    } else {
+        sSurveyCamera.exposure = fmaxf(0.0f, sSurveyCamera.exposure - 1.0f / PHOTO_FADE_FRAMES);
     }
-    if (shutter) {
-        if (registered) {
-            sSurveyCamera.usedLock = true;
-            AUDIO_PLAY_SFX(NA_SE_RING_PASS, gDefaultSfxSource, 4);
-        }
-        sSurveyCamera.sinceShutter = 0;
-    }
+    AquasPhoto_UpdateExchange(player);
 }

@@ -14,8 +14,11 @@ extern "C" {
 bool AquasPhoto_Active(void);
 bool AquasPhoto_GetBeam(s32 index, Vec3f* origin, Vec3f* end, f32* endRadius);
 f32 AquasPhoto_LightStrength(const Vec3f* pos);
+bool AquasPhoto_AutoEnabled(void);
 f32 AquasPhoto_Exposure(void);
+bool AquasPhoto_ShutterReady(void);
 void AquasPhoto_PlayShutter(void);
+void AquasPhoto_BacoonBlip(u16 glyph);
 
 #ifdef __cplusplus
 }
