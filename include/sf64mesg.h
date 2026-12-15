@@ -74,6 +74,7 @@ typedef struct RadioCustomMessage {
     u16* message;
     s32 portraitId;
     void (*drawPortrait)(s32 portraitId, f32 x, f32 y);
+    f32 textBoxScaleX;
 } RadioCustomMessage;
 
 void Radio_DrawCustomDialogue(const RadioCustomMessage* dialogue, s32 visibleChars);

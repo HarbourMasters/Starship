@@ -6,6 +6,7 @@
 
 #include "prevent_bss_reordering.h"
 #include "global.h"
+#include "aquas_encounters.h"
 #include "venom_mission.h"
 #include "bolse_station.h"
 #include "reverse_titania.h"
@@ -59,6 +60,8 @@ s32 func_radio_800BA7BC(u16* msg, s32 priority) {
 }
 
 void Radio_PlayMessage(u16* msg, RadioCharacterId character) {
+    if (AquasPhoto_ExchangeActive()) return;
+
     s32 voiceId = -1;
     VenomMission_RouteRadio(&msg, character, &voiceId);
     TeamId teamId;
@@ -524,6 +527,9 @@ static void Radio_DrawTextBox(u8* texture, u16* palette, f32 y, f32 scaleY, bool
 
 void Radio_DrawCustomDialogue(const RadioCustomMessage* dialogue, s32 visibleChars) {
     Radio_CalculatePositions();
+    if (dialogue->textBoxScaleX > 0.0f) {
+        gRadioTextBoxScaleX = dialogue->textBoxScaleX;
+    }
     Radio_DrawTextBox((u8*) aMsgWindowBgTex, (u16*) aMsgWindowBgTLUT, gRadioTextBoxPosY + 1.0f, 1.3f, false);
     dialogue->drawPortrait(dialogue->portraitId, gRadioPortraitPosX, gRadioPortraitPosY + 1.0f);
 
@@ -584,7 +590,7 @@ s32 D_radio_80178748; // set to 1, never used
 s32 sRadioCheckMouthFlag;
 
 void Radio_Draw(void) {
-    if (ReverseTitania_DrawRadio()) return;
+    if (ReverseTitania_DrawRadio() || AquasPhoto_DrawExchange()) return;
     s32 idx;
     RadioCharacterId radioCharId;
     u32 ret;

@@ -39,6 +39,8 @@
 #include <BlobFactory.h>
 #include <VertexFactory.h>
 #include "audio/GameAudio.h"
+#include "audio/AquasShutter.h"
+#include "audio/AquasBacoonRadio.h"
 #include "audio/CrewChatter.h"
 #include "port/patches/DisplayListPatch.h"
 #include "port/mods/PortEnhancements.h"
@@ -58,7 +60,28 @@ bool gEnableGammaBoost = true;
 #include <sf64thread.h>
 #include <macros.h>
 #include "sf64audio_provisional.h"
+#include "sf64mesg.h"
 void AudioThread_CreateNextAudioBuffer(int16_t* samples, uint32_t num_samples);
+}
+
+extern "C" int32_t gVolumeSettings[3];
+
+extern "C" bool AquasPhoto_ShutterReady() {
+    return AquasShutter::Ready();
+}
+
+extern "C" void AquasPhoto_PlayShutter() {
+    float master = CVarGetFloat("gGameMasterVolume", 1.0f);
+    AquasShutter::Play(static_cast<int>(1.8f * gVolumeSettings[AUDIO_TYPE_SFX] * master));
+}
+
+extern "C" void AquasPhoto_BacoonBlip(uint16_t glyph) {
+    if (glyph >= MSGCHAR_A && glyph <= MSGCHAR_Z) glyph += MSGCHAR_a - MSGCHAR_A;
+    if (glyph < MSGCHAR_a || glyph > MSGCHAR_z) return;
+    bool vowel = glyph == MSGCHAR_a || glyph == MSGCHAR_e || glyph == MSGCHAR_i ||
+                 glyph == MSGCHAR_o || glyph == MSGCHAR_u;
+    float volume = (gVolumeSettings[AUDIO_TYPE_VOICE] / 99.0f) * CVarGetFloat("gGameMasterVolume", 1.0f);
+    AquasBacoonRadio::Play(vowel, volume);
 }
 
 std::vector<uint8_t*> MemoryPool;
@@ -407,6 +430,8 @@ void GameEngine::HandleAudioThread() {
             AudioThread_CreateNextAudioBuffer(audio_buffer + i * (num_audio_samples * num_audio_channels),
                                               num_audio_samples);
         }
+        AquasShutter::Mix(audio_buffer, num_audio_samples * AUDIO_FRAMES_PER_UPDATE, num_audio_channels);
+        AquasBacoonRadio::Mix(audio_buffer, num_audio_samples * AUDIO_FRAMES_PER_UPDATE, num_audio_channels);
         CrewChatter_Mix(audio_buffer, num_audio_samples * AUDIO_FRAMES_PER_UPDATE, num_audio_channels);
 #ifdef PIPE_DEBUG
         if (outfile.is_open()) {

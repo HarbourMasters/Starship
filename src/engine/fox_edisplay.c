@@ -5,6 +5,7 @@
 
 #include "prevent_bss_reordering.h"
 #include "global.h"
+#include "aquas_photo.h"
 #include "wolfen.h"
 #include "assets/vitzy_fighter.h"
 #include "sf64object.h"
@@ -1732,12 +1733,34 @@ void Display_SetSecondLight(Vec3f* pos) {
     f32 temp3;
     f32 pad;
 
-    if (gLight3Brightness > 0.01f) {
-        sp9C.x = pos->x - gLight3x;
-        sp9C.y = pos->y - gLight3y;
-        sp9C.z = pos->z - gLight3z;
+    bool survey = gCurrentLevel == LEVEL_AQUAS && AquasPhoto_Active();
+    f32 strength = gLight3Brightness;
+    Vec3f source = { gLight3x, gLight3y, gLight3z };
+    s32 red = gLight3R, green = gLight3G, blue = gLight3B;
+
+    if (survey) {
+        strength = AquasPhoto_LightStrength(pos);
+        if (strength <= 0.01f) {
+            Lights_SetOneLight(&gMasterDisp, gLight1x, gLight1y, gLight1z, gLight1R, gLight1G, gLight1B,
+                               gAmbientR, gAmbientG, gAmbientB);
+            return;
+        }
+        source.x = gPlayer[0].pos.x;
+        source.y = gPlayer[0].pos.y;
+        source.z = gPlayer[0].trueZpos;
+        red = 255;
+        green = 15 + 240 * AquasPhoto_Exposure();
+        blue = 8 + 247 * AquasPhoto_Exposure();
+    }
+
+    if (strength > 0.01f) {
+        sp9C.x = pos->x - source.x;
+        sp9C.y = pos->y - source.y;
+        sp9C.z = pos->z - source.z;
         lightDist = VEC3F_MAG(&sp9C);
-        if (gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO) {
+        if (survey) {
+            lightFade = 1.0f;
+        } else if (gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO) {
             lightFade = 700.0f / lightDist;
         } else {
             lightFade = 200.0f / lightDist;
@@ -1767,9 +1790,9 @@ void Display_SetSecondLight(Vec3f* pos) {
 
         Matrix_Pop(&gCalcMatrix);
 
-        temp1 = gLight3R * gLight3Brightness * lightFade;
-        temp2 = gLight3G * gLight3Brightness * lightFade;
-        temp3 = gLight3B * gLight3Brightness * lightFade;
+        temp1 = red * strength * lightFade;
+        temp2 = green * strength * lightFade;
+        temp3 = blue * strength * lightFade;
 
         Lights_SetTwoLights(&gMasterDisp, gLight1x, gLight1y, gLight1z, sp84.x, sp84.y, sp84.z, gLight1R, gLight1G,
                             gLight1B, temp1, temp2, temp3, gAmbientR, gAmbientG, gAmbientB);
