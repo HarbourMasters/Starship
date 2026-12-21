@@ -345,12 +345,18 @@ void GameEngine::StartFrame() const {
             !(window->GetGui()->GetMenuOrMenubarVisible() || window->ShouldForceCursorVisibility());
         if (wantCapture != window->IsMouseCaptured()) {
             window->SetMouseCapture(wantCapture);
+            SPDLOG_INFO("Follow Cursor to Mouse: capture {} -> {}", wantCapture, window->IsMouseCaptured());
+        }
+        if (wantCapture != sMouseAimCaptured) {
+            // Relative mode normally hides the cursor already; hide it explicitly for platforms where it doesn't.
+            window->SetCursorVisibility(!wantCapture);
         }
         sMouseAimCaptured = wantCapture;
     } else if (sMouseAimCaptured) {
         if (!window->IsFullscreen()) {
             window->SetMouseCapture(false);
         }
+        window->SetCursorVisibility(true);
         sMouseAimCaptured = false;
     }
 }
