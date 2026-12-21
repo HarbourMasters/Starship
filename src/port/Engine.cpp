@@ -335,6 +335,24 @@ void GameEngine::StartFrame() const {
         default:
             break;
     }
+
+    // Follow Cursor to Mouse: while the menus are closed, keep the mouse captured (hidden, with the crosshair
+    // following its movement) in windowed mode too. Opening the menu bar brings the cursor back.
+    static bool sMouseAimCaptured = false;
+    auto window = this->context->GetWindow();
+    if (CVarGetInteger("gMouseAim", 0)) {
+        const bool wantCapture =
+            !(window->GetGui()->GetMenuOrMenubarVisible() || window->ShouldForceCursorVisibility());
+        if (wantCapture != window->IsMouseCaptured()) {
+            window->SetMouseCapture(wantCapture);
+        }
+        sMouseAimCaptured = wantCapture;
+    } else if (sMouseAimCaptured) {
+        if (!window->IsFullscreen()) {
+            window->SetMouseCapture(false);
+        }
+        sMouseAimCaptured = false;
+    }
 }
 
 #if 0
