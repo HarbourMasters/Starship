@@ -22,6 +22,7 @@
 #include "assets/ast_area_6.h"
 #include "assets/ast_zoness.h"
 #include "port/hooks/Events.h"
+#include "port/mods/MouseAim.h"
 
 extern float gCurrentScreenWidth;
 extern float gCurrentScreenHeight;
@@ -3086,6 +3087,8 @@ void Player_SetupArwingShot(Player* player, PlayerShot* shot, f32 arg2, f32 arg3
     }
 
     shot->sourceId = player->num;
+
+    MouseAim_AimShot(player, shot);
 }
 
 void Player_SetupTankShot(Player* player, PlayerShot* shot, PlayerShotId shotId, f32 speed) {

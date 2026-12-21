@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include <algorithm>
 #include "ui/ImguiUI.h"
 #include "StringHelper.h"
 
@@ -334,6 +335,30 @@ void GameEngine::StartFrame() const {
         default:
             break;
     }
+
+    // Follow Cursor to Mouse: while the menus are closed, keep the mouse captured (hidden, with the crosshair
+    // following its movement) in windowed mode too. Opening the menu bar brings the cursor back.
+    static bool sMouseAimCaptured = false;
+    auto window = this->context->GetWindow();
+    if (CVarGetInteger("gMouseAim", 0)) {
+        const bool wantCapture =
+            !(window->GetGui()->GetMenuOrMenubarVisible() || window->ShouldForceCursorVisibility());
+        if (wantCapture != window->IsMouseCaptured()) {
+            window->SetMouseCapture(wantCapture);
+            SPDLOG_INFO("Follow Cursor to Mouse: capture {} -> {}", wantCapture, window->IsMouseCaptured());
+        }
+        if (wantCapture != sMouseAimCaptured) {
+            // Relative mode normally hides the cursor already; hide it explicitly for platforms where it doesn't.
+            window->SetCursorVisibility(!wantCapture);
+        }
+        sMouseAimCaptured = wantCapture;
+    } else if (sMouseAimCaptured) {
+        if (!window->IsFullscreen()) {
+            window->SetMouseCapture(false);
+        }
+        window->SetCursorVisibility(true);
+        sMouseAimCaptured = false;
+    }
 }
 
 #if 0
@@ -624,6 +649,43 @@ Fast::Interpreter* GameEngine_GetInterpreter() {
              ->GetInterpreterWeak()
              .lock()
              .get();
+}
+
+// Crosshair position for "Follow Cursor to Mouse", in units of half the window height from the middle
+// (x right, y up). In fullscreen the mouse is usually captured (relative mode: hidden, position frozen),
+// so the crosshair then follows the mouse's movement instead, kept inside the window.
+extern "C" bool GameEngine_GetMouseAimCursor(float* u, float* v) {
+    static float sAimX = 0.0f; // pixels from the middle of the window
+    static float sAimY = 0.0f;
+    static bool sWasCaptured = false;
+
+    auto window = Ship::Context::GetInstance()->GetWindow();
+    if (window == nullptr) {
+        return false;
+    }
+    const float width = (float) window->GetWidth();
+    const float height = (float) window->GetHeight();
+    if ((width < 2.0f) || (height < 2.0f)) {
+        return false;
+    }
+
+    if (window->IsMouseCaptured()) {
+        const Ship::Coords delta = window->GetMouseDelta();
+        if (sWasCaptured) {
+            sAimX = std::clamp(sAimX + delta.x, -width * 0.5f, width * 0.5f);
+            sAimY = std::clamp(sAimY + delta.y, -height * 0.5f, height * 0.5f);
+        }
+        sWasCaptured = true;
+    } else {
+        const Ship::Coords pos = window->GetMousePos();
+        sAimX = pos.x - width * 0.5f;
+        sAimY = pos.y - height * 0.5f;
+        sWasCaptured = false;
+    }
+
+    *u = sAimX / (height * 0.5f);
+    *v = -sAimY / (height * 0.5f);
+    return true;
 }
 
 extern "C" float GameEngine_GetAspectRatio() {
