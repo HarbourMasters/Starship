@@ -602,6 +602,11 @@ void DrawEnhancementsMenu() {
             });
             UIWidgets::CVarCheckbox("Use red radio backgrounds for enemies.", "gEnemyRedRadio");
             UIWidgets::CVarSliderInt("Cockpit Glass Opacity: %d", "gCockpitOpacity", 0, 255, 120);
+            UIWidgets::CVarCheckbox("Follow Cursor to Mouse", "gMouseAim", {
+                .tooltip = "Your lasers fly to wherever the mouse cursor points, and the targeting reticle follows the "
+                           "cursor. The mouse does not steer the ship: fly with the stick (WASD on keyboard). Bind a "
+                           "mouse button to A in the controller settings to fire with the mouse."
+            });
             
 
             ImGui::EndMenu();

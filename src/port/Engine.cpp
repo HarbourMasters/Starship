@@ -626,6 +626,22 @@ Fast::Interpreter* GameEngine_GetInterpreter() {
              .get();
 }
 
+extern "C" bool GameEngine_GetMouseAimCursor(float* u, float* v) {
+    auto window = Ship::Context::GetInstance()->GetWindow();
+    if (window == nullptr) {
+        return false;
+    }
+    const float width = (float) window->GetWidth();
+    const float height = (float) window->GetHeight();
+    if ((width < 2.0f) || (height < 2.0f)) {
+        return false;
+    }
+    const Ship::Coords pos = window->GetMousePos();
+    *u = (pos.x - width * 0.5f) / (height * 0.5f);
+    *v = -(pos.y - height * 0.5f) / (height * 0.5f);
+    return true;
+}
+
 extern "C" float GameEngine_GetAspectRatio() {
     auto interpreter = GameEngine_GetInterpreter();
     return interpreter->mCurDimensions.aspect_ratio;
