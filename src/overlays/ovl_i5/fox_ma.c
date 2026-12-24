@@ -435,8 +435,6 @@ void Macbeth_Texture_RotateZ(u8* destTex, u8* srcTex, f32 angle) {
 }
 
 void Macbeth_Texture_Scroll(u8* tex, s32 arg1, s32 arg2, s32 arg3, s32 arg4) {
-    // LTODO: this is causing corruption, overflow.
-    // Texture at D_MA_6023228 might be the culprit.
     u8* texPtr = SEGMENTED_TO_VIRTUAL(tex);
     s32 i;
     s32 j;
@@ -447,7 +445,7 @@ void Macbeth_Texture_Scroll(u8* tex, s32 arg1, s32 arg2, s32 arg3, s32 arg4) {
         b = texPtr[i];
         a = texPtr[i + arg1];
 
-        for (j = 1; j < arg2; j += 2) {
+        for (j = 1; j < arg2 - 1; j += 2) {
             texPtr[arg1 * (j - 1) + i] = texPtr[arg1 * (j + 1) + i];
             texPtr[arg1 * j + i] = texPtr[arg1 * (j + 2) + i];
         }
@@ -467,7 +465,7 @@ void Macbeth_Texture_Scroll2(u16* tex, s32 arg1, s32 arg2) {
     for (i = 0; i < arg1; i++) {
         a = texPtr[(arg2 - 1) * arg1 + i];
 
-        for (j = arg2; j > 0; j--) {
+        for (j = arg2 - 1; j > 0; j--) {
             texPtr[j * arg1 + i] = texPtr[(j - 1) * arg1 + i];
         }
 
@@ -562,7 +560,6 @@ void Macbeth_Train_Init(Actor* this) {
 }
 
 void Macbeth_RotateTrainWheels(void) {
-    // LTODO: ASAN accuses Heap overflow
     Macbeth_Texture_Scroll(D_MA_6023228, 16, 16, 0, 8);
     Macbeth_Texture_RotateZ(D_MA_6023388, D_Tex_800DB4B8, gGameFrameCount * -20.0f);
 }
@@ -3893,7 +3890,6 @@ void Macbeth_801A6984(Actor207* this) {
         spA0 = temp_fs3_2;
         sp9C = temp_fs4;
     }
-    // LTODO: ASAN accuses Heap overflow
     Macbeth_Texture_Scroll2(D_MA_6012C98, 4, 8);
 }
 
