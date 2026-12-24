@@ -283,7 +283,7 @@ typedef struct Actor {
     /* 0x04A */ s16 work_04A;
     /* 0x04C */ s16 work_04C;
     /* 0x04E */ s16 counter_04E;
-    /* 0x050 */ uintptr_t iwork[25];
+    /* 0x050 */ intptr_t iwork[25];
     /* 0x0B4 */ s16 eventType;
     /* 0x0B6 */ s16 animFrame; // used for model type in ActorAllRange and ActorCutscene
     /* 0x0B8 */ s16 state;
