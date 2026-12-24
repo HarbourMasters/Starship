@@ -164,6 +164,8 @@ struct Recording {
 };
 
 bool is_recording;
+// Children follow this instead of is_recording, which can flip mid-frame and leave an open without its close.
+bool is_frame_open;
 vector<Path*> current_path;
 uint32_t camera_epoch;
 uint32_t previous_camera_epoch;
@@ -307,12 +309,17 @@ struct InterpolateCtx {
                         case Op::Marker:
                             break;
 
+                        // Only replayed when the old frame had them too, so they don't always balance.
                         case Op::MatrixPush:
-                            Matrix_Push(&gInterpolationMatrix);
+                            if (gInterpolationMatrix < &sInterpolationMatrixStack[0x1000 - 1]) {
+                                Matrix_Push(&gInterpolationMatrix);
+                            }
                             break;
 
                         case Op::MatrixPop:
-                            Matrix_Pop(&gInterpolationMatrix);
+                            if (gInterpolationMatrix > &sInterpolationMatrixStack[0]) {
+                                Matrix_Pop(&gInterpolationMatrix);
+                            }
                             break;
 
                      // Unused on SF64
@@ -408,6 +415,7 @@ unordered_map<Mtx*, MtxF> FrameInterpolation_Interpolate(float step) {
     InterpolateCtx ctx;
     ctx.step = step;
     ctx.w = 1.0f - step;
+    gInterpolationMatrix = &sInterpolationMatrixStack[0];
     ctx.interpolate_branch(&previous_recording.root_path, &current_recording.root_path);
     return ctx.mtx_replacements;
 }
@@ -416,7 +424,7 @@ bool camera_interpolation = true;
 
 void FrameInterpolation_ShouldInterpolateFrame(bool shouldInterpolate) {
     // camera_interpolation = shouldInterpolate;
-    is_recording = shouldInterpolate;
+    is_recording = shouldInterpolate && is_frame_open;
 }
 
 void FrameInterpolation_StartRecord(void) {
@@ -428,20 +436,21 @@ void FrameInterpolation_StartRecord(void) {
         // default to interpolating
         camera_interpolation = true;
         is_recording = false;
+        is_frame_open = false;
         return;
     }
-    if (GameEngine::GetInterpolationFPS() != 20) {
-        is_recording = true;
-    }
+    is_frame_open = GameEngine::GetInterpolationFPS() != 20;
+    is_recording = is_frame_open;
 }
 
 void FrameInterpolation_StopRecord(void) {
     previous_camera_epoch = camera_epoch;
     is_recording = false;
+    is_frame_open = false;
 }
 
 void FrameInterpolation_RecordOpenChild(const void* a, int b) {
-    if (!is_recording)
+    if (!is_frame_open)
         return;
     label key = { a, b };
     auto& m = current_path.back()->children[key];
@@ -450,7 +459,7 @@ void FrameInterpolation_RecordOpenChild(const void* a, int b) {
 }
 
 void FrameInterpolation_RecordCloseChild(void) {
-    if (!is_recording)
+    if (!is_frame_open)
         return;
     // append(Op::CloseChild);
     if (has_inv_actor_mtx && current_path.size() == inv_actor_mtx_path_index) {
